@@ -153,7 +153,13 @@ template <bool nequip_mode> PairNequIPAllegro<nequip_mode>::PairNequIPAllegro(LA
     if (deviceidx >= 0) {
       int devicecount = torch::cuda::device_count();
       if (deviceidx >= devicecount) {
-        if (debug_mode) {
+        if (devicecount == 1) {
+          // Each rank sees one GPU: the launcher set CUDA_VISIBLE_DEVICES / ROCR_VISIBLE_DEVICES
+          // per rank (srun --gpus-per-task=1, --gpu-bind, or a select_gpu wrapper as on LUMI).
+          // Use it. (Ranks that share one visible GPU also end up here and share it, as
+          // the KOKKOS and GPU packages allow.)
+          deviceidx = 0;
+        } else if (debug_mode) {
           // To allow testing multi-rank calls, we need to support multiple ranks with one GPU
           std::cerr << "WARNING (Allegro): my rank (" << deviceidx
                     << ") is bigger than the number of visible devices (" << devicecount
@@ -164,7 +170,9 @@ template <bool nequip_mode> PairNequIPAllegro<nequip_mode>::PairNequIPAllegro(LA
           // Otherwise, more ranks than GPUs is an error
           std::cerr << "ERROR (Allegro): my rank (" << deviceidx
                     << ") is bigger than the number of visible devices (" << devicecount << ")!!!";
-          error->all(FLERR,
+          // error->one, not error->all: only the ranks beyond the device count get here, and
+          // error->all waits for every rank, so it would hang instead of stopping.
+          error->one(FLERR,
                      "pair_allegro: mismatch between number of ranks and number of available GPUs");
         }
       }

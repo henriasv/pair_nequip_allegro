@@ -67,6 +67,23 @@ PairAllegroKokkos<nequip_mode>::PairAllegroKokkos(LAMMPS *lmp) : PairNequIPAlleg
   // Route the per-layer feature reverse_comm through CommKokkos' device path (forward already
   // routes on execution_space==Device). Without this, reverse_comm(Pair*) falls back to host.
   this->reverse_comm_device = 1;
+
+  // Run the model on the GPU KOKKOS uses for this rank. The base constructor picks the torch
+  // device from the rank in MPI_COMM_TYPE_SHARED (world-rank order), while the KOKKOS package
+  // picks its GPU from the launcher's local rank (SLURM_LOCALID, OMPI_COMM_WORLD_LOCAL_RANK, ...;
+  // src/KOKKOS/kokkos.cpp). The two differ when the launcher numbers local ranks out of world
+  // order, e.g. Open MPI 5 `mpirun --map-by numa` with cores on both sockets (world 1 -> local 2),
+  // and the run stops with "Specified device cuda:1 does not match device of data cuda:2".
+  // The model is loaded later, in coeff(), so it lands on the corrected device.
+  if (std::is_same<DeviceType, LMPDeviceType>::value && this->device.is_cuda()) {
+    const int kk_device = Kokkos::device_id();
+    if (kk_device >= 0 && kk_device != this->device.index()) {
+      if (this->debug_mode)
+        std::cout << "NequIP/Allegro: using KOKKOS device cuda:" << kk_device << " instead of "
+                  << this->device << "\n";
+      this->device = c10::Device(torch::kCUDA, kk_device);
+    }
+  }
 }
 
 /* ----------------------------------------------------------------------
